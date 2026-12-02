@@ -14,8 +14,12 @@ import type {
   TrainingJobRecord,
 } from "./types";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://127.0.0.1:8000/api";
+function getApiBase(): string {
+  if (typeof window === "undefined" && process.env.BACKEND_URL) {
+    return new URL("/api", process.env.BACKEND_URL).toString().replace(/\/+$/, "");
+  }
+  return process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "/api";
+}
 
 export const TOKEN_STORAGE_KEY = "neuroseize_access_token";
 
@@ -64,7 +68,7 @@ async function request<T>(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(`${API_BASE}${path}`, {
+      const res = await fetch(`${getApiBase()}${path}`, {
         ...rest,
         headers: mergedHeaders,
         signal: controller.signal,
