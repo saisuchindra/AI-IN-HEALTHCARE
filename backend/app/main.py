@@ -1,5 +1,7 @@
 """FastAPI application entry point."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -17,8 +19,15 @@ from app.api.routes import (
 )
 from app.config import get_settings
 from app.core.exceptions import register_exception_handlers
+from app.core.neon_db import close_neon_pool
 from app.core.security import limiter
 from app.utils.logging import setup_logging
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    close_neon_pool()
 
 
 def create_app() -> FastAPI:
@@ -37,6 +46,7 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     app.state.limiter = limiter

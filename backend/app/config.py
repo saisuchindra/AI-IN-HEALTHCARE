@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     """Application settings validated via Pydantic."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", ".env.local", "../.env", "../.env.local"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_JWT_SECRET: str = ""
     SUPABASE_STORAGE_BUCKET: str = "eeg-datasets"
+
+    # Neon Lakebase Postgres
+    DATABASE_URL: str = ""
+    DATABASE_URL_UNPOOLED: str = ""
+    NEON_BRANCH: str = ""
+    NEON_BRANCH_ID: str = ""
 
     # Celery / Redis
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
