@@ -28,7 +28,9 @@ services:
           name: neuroseize-redis
           property: connectionString
       - key: CORS_ORIGINS
-        sync: false
+        value: '["https://ai-in-healthcare-sepia.vercel.app","http://localhost:3000"]'
+      - key: LOCAL_ARTIFACTS_DIR
+        value: /app/artifacts
 
   - type: worker
     name: neuroseize-celery-worker

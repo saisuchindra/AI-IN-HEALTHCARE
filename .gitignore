@@ -1,3 +1,12 @@
 .neon
-node_modules/
+.vercel
+.env
 .env.local
+backend/.env
+backend/.venv/
+backend/tmp_uploads/
+**/__pycache__/
+**/.pytest_cache/
+node_modules/
+frontend/node_modules/
+frontend/.next/

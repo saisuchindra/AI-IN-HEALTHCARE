@@ -234,7 +234,19 @@ class DatasetService:
     def load_dataset_bytes(self, dataset: dict[str, Any]) -> bytes:
         """Load dataset bytes from local storage (Neon mode) or Supabase Storage."""
         if self.settings.use_neon_db:
-            return Path(dataset["storage_path"]).read_bytes()
+            raw_path = str(dataset["storage_path"])
+            p = Path(raw_path)
+            if p.exists():
+                return p.read_bytes()
+            # Cross-OS fallback (e.g. Windows path in DB when running in Linux container)
+            fname = Path(raw_path.replace("\\", "/")).name
+            fallback = self.settings.artifacts_path / "datasets" / fname
+            if fallback.exists():
+                return fallback.read_bytes()
+            repo_archive = Path(__file__).resolve().parents[3] / "archive" / "Epileptic Seizure Recognition.csv"
+            if repo_archive.exists():
+                return repo_archive.read_bytes()
+            return p.read_bytes()
         return self.storage.download_bytes(dataset["storage_path"])
 
     def validate_dataset(

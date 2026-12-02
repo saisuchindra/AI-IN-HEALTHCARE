@@ -95,6 +95,14 @@ class PredictionService:
         if storage_path.exists() and (storage_path / "model.keras").exists():
             return storage_path
 
+        # Cross-OS fallback for Neon local artifacts (artifacts/models/<id> or repo-root artifacts/models/<id>)
+        for base in (
+            self.settings.artifacts_path / "models" / model_record["id"],
+            Path(__file__).resolve().parents[3] / "artifacts" / "models" / model_record["id"],
+        ):
+            if base.exists() and (base / "model.keras").exists():
+                return base
+
         model_dir = self.settings.artifacts_path / model_record["id"]
         model_dir.mkdir(parents=True, exist_ok=True)
         storage_prefix = model_record["storage_path"].rstrip("/")

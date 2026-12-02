@@ -1,0 +1,34 @@
+{
+  "accuracy": 0.966087,
+  "precision": 0.917031,
+  "recall": 0.913043,
+  "f1_score": 0.915033,
+  "roc_auc": 0.989952,
+  "confusion_matrix": [
+    [
+      1802,
+      38
+    ],
+    [
+      40,
+      420
+    ]
+  ],
+  "final_training_loss": 0.103779,
+  "final_validation_loss": 0.107704,
+  "best_validation_loss": 0.095654,
+  "test_set_samples": 2300,
+  "test_set_composition": {
+    "Non-seizure EEG": 1840,
+    "Seizure-related EEG": 460
+  },
+  "class_imbalance_ratio": 4.0,
+  "generated_plots": [
+    "confusion_matrix.png",
+    "training_history.png",
+    "roc_curve.png"
+  ],
+  "reliability_note": "Accuracy and ROC-AUC on segmented 178-point benchmark windows do not establish clinical diagnostic reliability or prospective seizure forecasting.",
+  "split_strategy": "stratified_random_split",
+  "leakage_warning": "Subject/recording identifiers were not available or insufficient for group splitting; random stratified splitting was used. Windows from the same subject may appear across splits."
+}
