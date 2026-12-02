@@ -42,3 +42,29 @@ async def get_model_metrics(
         evaluation_metrics=model.get("evaluation_metrics") or {},
         clinical_disclaimer=EXPERIMENTAL_DISCLAIMER,
     )
+
+
+@router.get("/{model_id}/artifacts")
+async def get_model_artifacts(
+    model_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Return saved training history and architecture config JSON for a trained model."""
+    import json
+    from pathlib import Path
+
+    model = TrainingService().get_model(current_user, model_id)
+    artifact_dir = Path(model["storage_path"])
+    history = {}
+    config = {}
+    if (artifact_dir / "training_history.json").exists():
+        history = json.loads((artifact_dir / "training_history.json").read_text(encoding="utf-8"))
+    if (artifact_dir / "model_config.json").exists():
+        config = json.loads((artifact_dir / "model_config.json").read_text(encoding="utf-8"))
+
+    return {
+        "model_id": model["id"],
+        "model_version": model["model_version"],
+        "training_history": history,
+        "model_config": config,
+    }

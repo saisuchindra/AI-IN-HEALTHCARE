@@ -25,7 +25,11 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api"
     CORS_ORIGINS: List[str] = Field(
-        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:5173",
+        ]
     )
 
     # Supabase
@@ -58,6 +62,20 @@ class Settings(BaseSettings):
     MAX_BATCH_SIZE: int = 256
     RANDOM_SEED: int = 42
     RATE_LIMIT_DEFAULT: str = "60/minute"
+
+    @property
+    def use_neon_db(self) -> bool:
+        """Use Neon Lakebase Postgres directly when DATABASE_URL is set and Supabase is not."""
+        return bool(self.DATABASE_URL and not self.SUPABASE_URL)
+
+    @property
+    def effective_jwt_secret(self) -> str:
+        """JWT secret used for HS256 token verification and local Neon auth issuance."""
+        if self.SUPABASE_JWT_SECRET:
+            return self.SUPABASE_JWT_SECRET
+        if self.use_neon_db:
+            return "neon-local-research-jwt-secret-key-32-chars!"
+        return ""
 
     @property
     def max_upload_size_bytes(self) -> int:

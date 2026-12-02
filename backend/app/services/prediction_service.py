@@ -1,13 +1,15 @@
-"""Prediction service connecting Supabase model registry, storage, and real LSTM inference."""
+"""Prediction service connecting Supabase/Neon model registry, storage, and real LSTM inference."""
 
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from psycopg.types.json import Jsonb
 
 from app.config import get_settings
 from app.core.exceptions import ModelNotTrainedError, ResourceNotFoundError, ValidationError
+from app.core.neon_db import get_neon_pool
 from app.core.security import AuthenticatedUser
 from app.core.supabase import get_supabase_user_client
 from app.ml.predict import LoadedModelBundle, model_cache, predict_signals
@@ -18,7 +20,7 @@ from app.schemas.prediction import (
     PredictionResponse,
     SinglePredictionRequest,
 )
-from app.services.dataset_service import _log_audit
+from app.services.dataset_service import _log_audit, _serialize_row
 from app.services.preprocessing_service import EXPECTED_SIGNAL_COUNT, inspect_and_resolve_columns
 from app.services.storage_service import StorageService
 from app.utils.validators import validate_upload_file, validate_uuid
@@ -36,6 +38,30 @@ class PredictionService:
         user: AuthenticatedUser,
         model_id: str | None = None,
     ) -> dict[str, Any]:
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                if model_id:
+                    valid_id = validate_uuid(model_id, "model_id")
+                    row = conn.execute(
+                        "SELECT * FROM public.neon_ml_models WHERE id = %s AND user_id = %s",
+                        (valid_id, user.id),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        """
+                        SELECT * FROM public.neon_ml_models
+                        WHERE user_id = %s AND is_active = true
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """,
+                        (user.id,),
+                    ).fetchone()
+            if not row:
+                raise ModelNotTrainedError()
+            return _serialize_row(row)
+
         client = get_supabase_user_client(user.access_token)
         if model_id:
             valid_id = validate_uuid(model_id, "model_id")
@@ -65,6 +91,10 @@ class PredictionService:
         return res.data[0]
 
     def _ensure_local_artifacts(self, model_record: dict[str, Any]) -> Path:
+        storage_path = Path(model_record["storage_path"])
+        if storage_path.exists() and (storage_path / "model.keras").exists():
+            return storage_path
+
         model_dir = self.settings.artifacts_path / model_record["id"]
         model_dir.mkdir(parents=True, exist_ok=True)
         storage_prefix = model_record["storage_path"].rstrip("/")
@@ -103,23 +133,48 @@ class PredictionService:
         outputs = predict_signals(signal_arr, bundle)
         result = outputs[0]
 
-        client = get_supabase_user_client(user.access_token)
-        inserted = (
-            client.table("predictions")
-            .insert(
-                {
-                    "user_id": user.id,
-                    "model_id": model_record["id"],
-                    "prediction_type": "classification",
-                    "predicted_class": result["class_label"],
-                    "confidence": result["probability"],
-                    "probabilities": result["probabilities"],
-                }
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    INSERT INTO public.neon_predictions (
+                        user_id, dataset_id, model_id, prediction_type,
+                        predicted_class, confidence, probabilities
+                    )
+                    VALUES (%s, %s, %s, 'classification', %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        user.id,
+                        model_record.get("dataset_id"),
+                        model_record["id"],
+                        int(result["class_label"]),
+                        float(result["probability"]),
+                        Jsonb(result["probabilities"]),
+                    ),
+                ).fetchone()
+                conn.commit()
+            pred_id = str(row["id"]) if row else None
+        else:
+            client = get_supabase_user_client(user.access_token)
+            inserted = (
+                client.table("predictions")
+                .insert(
+                    {
+                        "user_id": user.id,
+                        "model_id": model_record["id"],
+                        "prediction_type": "classification",
+                        "predicted_class": result["class_label"],
+                        "confidence": result["probability"],
+                        "probabilities": result["probabilities"],
+                    }
+                )
+                .execute()
             )
-            .execute()
-        )
-        pred_id = inserted.data[0]["id"] if inserted.data else None
-        _log_audit(user, "prediction.single", "predictions", pred_id)
+            pred_id = inserted.data[0]["id"] if inserted.data else None
+            _log_audit(user, "prediction.single", "predictions", pred_id)
 
         return PredictionResponse(
             success=True,
@@ -172,29 +227,53 @@ class PredictionService:
             raise ValidationError("Prediction CSV contains missing or non-numeric EEG values.")
 
         outputs = predict_signals(numeric_df.to_numpy(dtype=np.float32), bundle)
-        client = get_supabase_user_client(user.access_token)
 
-        rows_to_insert = [
-            {
-                "user_id": user.id,
-                "model_id": model_record["id"],
-                "prediction_type": "classification",
-                "predicted_class": out["class_label"],
-                "confidence": out["probability"],
-                "probabilities": out["probabilities"],
-            }
-            for out in outputs
-        ]
-        if rows_to_insert:
-            client.table("predictions").insert(rows_to_insert).execute()
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                for out in outputs:
+                    conn.execute(
+                        """
+                        INSERT INTO public.neon_predictions (
+                            user_id, dataset_id, model_id, prediction_type,
+                            predicted_class, confidence, probabilities
+                        )
+                        VALUES (%s, %s, %s, 'classification', %s, %s, %s)
+                        """,
+                        (
+                            user.id,
+                            model_record.get("dataset_id"),
+                            model_record["id"],
+                            int(out["class_label"]),
+                            float(out["probability"]),
+                            Jsonb(out["probabilities"]),
+                        ),
+                    )
+                conn.commit()
+        else:
+            client = get_supabase_user_client(user.access_token)
+            rows_to_insert = [
+                {
+                    "user_id": user.id,
+                    "model_id": model_record["id"],
+                    "prediction_type": "classification",
+                    "predicted_class": out["class_label"],
+                    "confidence": out["probability"],
+                    "probabilities": out["probabilities"],
+                }
+                for out in outputs
+            ]
+            if rows_to_insert:
+                client.table("predictions").insert(rows_to_insert).execute()
 
-        _log_audit(
-            user,
-            "prediction.batch",
-            "ml_models",
-            model_record["id"],
-            metadata={"filename": sanitized, "sample_count": len(outputs)},
-        )
+            _log_audit(
+                user,
+                "prediction.batch",
+                "ml_models",
+                model_record["id"],
+                metadata={"filename": sanitized, "sample_count": len(outputs)},
+            )
 
         items = [
             BatchPredictionItem(
@@ -219,6 +298,21 @@ class PredictionService:
         )
 
     def get_history(self, user: AuthenticatedUser) -> list[dict[str, Any]]:
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM public.neon_predictions
+                    WHERE user_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT 100
+                    """,
+                    (user.id,),
+                ).fetchall()
+            return [_serialize_row(r) for r in rows]
+
         client = get_supabase_user_client(user.access_token)
         res = (
             client.table("predictions")
@@ -232,6 +326,21 @@ class PredictionService:
 
     def get_prediction(self, user: AuthenticatedUser, prediction_id: str) -> dict[str, Any]:
         valid_id = validate_uuid(prediction_id, "prediction_id")
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT * FROM public.neon_predictions
+                    WHERE id = %s AND user_id = %s
+                    """,
+                    (valid_id, user.id),
+                ).fetchone()
+            if not row:
+                raise ResourceNotFoundError(f"Prediction '{valid_id}' not found.")
+            return _serialize_row(row)
+
         client = get_supabase_user_client(user.access_token)
         res = (
             client.table("predictions")

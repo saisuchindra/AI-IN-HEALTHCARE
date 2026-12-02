@@ -24,6 +24,7 @@ async def predict_single_window(
 
 
 @router.post("/upload", response_model=BatchPredictionResponse)
+@router.post("/batch", response_model=BatchPredictionResponse)
 async def predict_csv_upload(
     file: UploadFile = File(...),
     model_id: str | None = Form(default=None),

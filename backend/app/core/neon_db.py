@@ -75,26 +75,24 @@ def check_neon_health() -> dict[str, Any]:
         }
 
 
-def run_neon_migrations() -> str:
+def run_neon_migrations() -> list[str]:
     """
-    Apply 003_neon_postgres_schema.sql using the direct (non-pooled) DATABASE_URL_UNPOOLED
-    connection string, following Neon best practices for schema migrations.
+    Apply Neon Postgres schema migrations (003, 004) using the direct (non-pooled)
+    DATABASE_URL_UNPOOLED connection string, following Neon best practices.
     """
     settings = get_settings()
     conninfo = settings.DATABASE_URL_UNPOOLED or settings.DATABASE_URL
     if not conninfo:
         raise RuntimeError("DATABASE_URL_UNPOOLED / DATABASE_URL is not configured.")
 
-    migration_path = (
-        Path(__file__).resolve().parents[1]
-        / "database"
-        / "migrations"
-        / "003_neon_postgres_schema.sql"
-    )
-    sql = migration_path.read_text(encoding="utf-8")
-
+    migrations_dir = Path(__file__).resolve().parents[1] / "database" / "migrations"
+    applied: list[str] = []
     with psycopg.connect(conninfo) as conn:
-        conn.execute(sql)
+        for fname in ("003_neon_postgres_schema.sql", "004_neon_enhancements.sql"):
+            migration_path = migrations_dir / fname
+            if migration_path.exists():
+                conn.execute(migration_path.read_text(encoding="utf-8"))
+                applied.append(fname)
         conn.commit()
 
-    return str(migration_path.name)
+    return applied

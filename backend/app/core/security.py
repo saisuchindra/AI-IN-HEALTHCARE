@@ -34,11 +34,12 @@ def verify_supabase_jwt(token: str) -> dict[str, Any]:
     Uses SUPABASE_JWT_SECRET when configured; otherwise validates via Supabase Auth API.
     """
     settings = get_settings()
-    if settings.SUPABASE_JWT_SECRET:
+    jwt_secret = settings.effective_jwt_secret
+    if jwt_secret:
         try:
             payload = jwt.decode(
                 token,
-                settings.SUPABASE_JWT_SECRET,
+                jwt_secret,
                 algorithms=["HS256"],
                 audience="authenticated",
             )
@@ -79,21 +80,23 @@ async def get_current_user(
     user_id = str(payload["sub"])
     email = payload.get("email")
 
-    # Fetch role from public.profiles under RLS using the user's own token
-    role = "user"
-    try:
-        user_client = get_supabase_user_client(token)
-        res = (
-            user_client.table("profiles")
-            .select("role")
-            .eq("id", user_id)
-            .maybe_single()
-            .execute()
-        )
-        if res.data and res.data.get("role"):
-            role = str(res.data["role"])
-    except Exception as exc:
-        logger.warning("Failed to fetch user profile role for %s: %s", user_id, type(exc).__name__)
+    # Fetch role from public.profiles under RLS when Supabase is configured
+    role = str(payload.get("app_role", "user"))
+    settings = get_settings()
+    if settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY:
+        try:
+            user_client = get_supabase_user_client(token)
+            res = (
+                user_client.table("profiles")
+                .select("role")
+                .eq("id", user_id)
+                .maybe_single()
+                .execute()
+            )
+            if res.data and res.data.get("role"):
+                role = str(res.data["role"])
+        except Exception as exc:
+            logger.warning("Failed to fetch user profile role for %s: %s", user_id, type(exc).__name__)
 
     return AuthenticatedUser(
         id=user_id,

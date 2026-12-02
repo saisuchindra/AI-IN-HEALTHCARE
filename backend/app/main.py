@@ -10,6 +10,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from app.api.routes import (
     admin,
+    auth,
     datasets,
     health,
     models,
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     prefix = settings.API_V1_PREFIX
+    app.include_router(auth.router, prefix=prefix)
     app.include_router(health.router, prefix=prefix)
     app.include_router(datasets.router, prefix=prefix)
     app.include_router(preprocessing.router, prefix=prefix)

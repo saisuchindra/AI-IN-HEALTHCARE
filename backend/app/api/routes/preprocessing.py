@@ -26,7 +26,7 @@ async def preprocess_dataset(
     storage = StorageService()
 
     dataset = dataset_service.get_dataset(current_user, dataset_id)
-    raw_bytes = storage.download_bytes(dataset["storage_path"])
+    raw_bytes = dataset_service.load_dataset_bytes(dataset)
     fmt = dataset["file_format"]
 
     with storage.temporary_file(suffix=f".{fmt}", content=raw_bytes) as tmp_path:

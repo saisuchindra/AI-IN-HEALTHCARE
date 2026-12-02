@@ -2,11 +2,15 @@
 
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
+from app.config import get_settings
 from app.core.exceptions import ResourceNotFoundError, ValidationError
+from app.core.neon_db import get_neon_pool
 from app.core.security import AuthenticatedUser
 from app.core.supabase import get_supabase_user_client
 from app.schemas.training import TrainingStartRequest
-from app.services.dataset_service import DatasetService, _log_audit
+from app.services.dataset_service import DatasetService, _log_audit, _serialize_row
 from app.utils.validators import validate_uuid
 
 
@@ -15,6 +19,7 @@ class TrainingService:
 
     def __init__(self, dataset_service: DatasetService | None = None) -> None:
         self.dataset_service = dataset_service or DatasetService()
+        self.settings = get_settings()
 
     def start_training(
         self,
@@ -24,6 +29,31 @@ class TrainingService:
         dataset = self.dataset_service.get_dataset(user, request.dataset_id)
         if dataset.get("validation_status") != "valid":
             raise ValidationError("Dataset must pass validation before training.")
+
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    INSERT INTO public.neon_training_jobs (
+                        user_id, dataset_id, status, model_type, classification_mode,
+                        epochs, batch_size, progress, logs
+                    )
+                    VALUES (%s, %s, 'queued', 'lstm', %s, %s, %s, 0.0, %s)
+                    RETURNING *
+                    """,
+                    (
+                        user.id,
+                        dataset["id"],
+                        request.classification_mode,
+                        request.epochs,
+                        request.batch_size,
+                        Jsonb(["Training job queued."]),
+                    ),
+                ).fetchone()
+                conn.commit()
+            return _serialize_row(row)
 
         client = get_supabase_user_client(user.access_token)
         job_row = {
@@ -61,6 +91,20 @@ class TrainingService:
         return updated.data[0] if updated.data else job
 
     def list_jobs(self, user: AuthenticatedUser) -> list[dict[str, Any]]:
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM public.neon_training_jobs
+                    WHERE user_id = %s
+                    ORDER BY created_at DESC
+                    """,
+                    (user.id,),
+                ).fetchall()
+            return [_serialize_row(r) for r in rows]
+
         client = get_supabase_user_client(user.access_token)
         res = (
             client.table("training_jobs")
@@ -73,6 +117,21 @@ class TrainingService:
 
     def get_job(self, user: AuthenticatedUser, job_id: str) -> dict[str, Any]:
         valid_id = validate_uuid(job_id, "job_id")
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT * FROM public.neon_training_jobs
+                    WHERE id = %s AND user_id = %s
+                    """,
+                    (valid_id, user.id),
+                ).fetchone()
+            if not row:
+                raise ResourceNotFoundError(f"Training job '{valid_id}' not found.")
+            return _serialize_row(row)
+
         client = get_supabase_user_client(user.access_token)
         res = (
             client.table("training_jobs")
@@ -90,6 +149,24 @@ class TrainingService:
         job = self.get_job(user, job_id)
         if job["status"] in ("completed", "failed", "cancelled"):
             return job
+
+        if self.settings.use_neon_db:
+            logs = list(job.get("logs") or [])
+            logs.append("Training job cancelled by user.")
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    UPDATE public.neon_training_jobs
+                    SET status = 'cancelled', logs = %s
+                    WHERE id = %s AND user_id = %s
+                    RETURNING *
+                    """,
+                    (Jsonb(logs), job["id"], user.id),
+                ).fetchone()
+                conn.commit()
+            return _serialize_row(row)
 
         if job.get("celery_task_id"):
             from app.workers.tasks import celery_app
@@ -110,6 +187,20 @@ class TrainingService:
         return res.data[0]
 
     def list_models(self, user: AuthenticatedUser) -> list[dict[str, Any]]:
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM public.neon_ml_models
+                    WHERE user_id = %s
+                    ORDER BY created_at DESC
+                    """,
+                    (user.id,),
+                ).fetchall()
+            return [_serialize_row(r) for r in rows]
+
         client = get_supabase_user_client(user.access_token)
         res = (
             client.table("ml_models")
@@ -122,6 +213,21 @@ class TrainingService:
 
     def get_model(self, user: AuthenticatedUser, model_id: str) -> dict[str, Any]:
         valid_id = validate_uuid(model_id, "model_id")
+        if self.settings.use_neon_db:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT * FROM public.neon_ml_models
+                    WHERE id = %s AND user_id = %s
+                    """,
+                    (valid_id, user.id),
+                ).fetchone()
+            if not row:
+                raise ResourceNotFoundError(f"Model '{valid_id}' not found.")
+            return _serialize_row(row)
+
         client = get_supabase_user_client(user.access_token)
         res = (
             client.table("ml_models")
