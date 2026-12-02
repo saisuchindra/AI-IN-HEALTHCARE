@@ -1,12 +1,14 @@
 services:
-  - type: redis
+  - type: keyvalue
     name: neuroseize-redis
-    plan: starter
+    plan: free
     maxmemoryPolicy: noeviction
+    ipAllowList: []
 
   - type: web
     name: neuroseize-backend
     runtime: docker
+    plan: free
     rootDir: backend
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
@@ -19,38 +21,15 @@ services:
         sync: false
       - key: CELERY_BROKER_URL
         fromService:
-          type: redis
+          type: keyvalue
           name: neuroseize-redis
           property: connectionString
       - key: CELERY_RESULT_BACKEND
         fromService:
-          type: redis
+          type: keyvalue
           name: neuroseize-redis
           property: connectionString
       - key: CORS_ORIGINS
         value: '["https://ai-in-healthcare-sepia.vercel.app","http://localhost:3000"]'
       - key: LOCAL_ARTIFACTS_DIR
         value: /app/artifacts
-
-  - type: worker
-    name: neuroseize-celery-worker
-    runtime: docker
-    rootDir: backend
-    dockerfilePath: ./Dockerfile.worker
-    envVars:
-      - key: DATABASE_URL
-        sync: false
-      - key: DATABASE_URL_UNPOOLED
-        sync: false
-      - key: SUPABASE_JWT_SECRET
-        sync: false
-      - key: CELERY_BROKER_URL
-        fromService:
-          type: redis
-          name: neuroseize-redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromService:
-          type: redis
-          name: neuroseize-redis
-          property: connectionString
