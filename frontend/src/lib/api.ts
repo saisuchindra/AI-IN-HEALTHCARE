@@ -121,6 +121,8 @@ export const api = {
     request<{ success: boolean; access_token: string; user: AuthUser }>("/auth/token", {
       method: "POST",
       body: JSON.stringify(payload),
+      timeoutMs: 45000,
+      retries: 2,
     }),
 
   getMe: () => request<AuthUser>("/auth/me"),

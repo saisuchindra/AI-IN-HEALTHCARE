@@ -87,3 +87,30 @@
 - **Local Redis & Broker-Down Fallback:** `Local Redis PING: True`; unreachable broker (`redis://127.0.0.1:6399/0`) marked job `status: failed` cleanly
 - **Live Render Admin Token Probe (`https://neuroseize-backend.onrender.com/api/auth/token`):** Returned `200` with `access_token` for missing/wrong `admin_secret` (confirming Render is still running the pre-fix commit and lacks `ADMIN_ACCESS_KEY`)
 - **Chrome Browser Test (`https://ai-in-healthcare-sepia.vercel.app`):** `BLOCKED` (`DevToolsActivePort` ENOENT)
+
+---
+
+## 8. Four-Action Deployment Follow-Up Evidence (2026-12-03)
+
+- **Git Review:** `git status` clean (`origin/main` at `706c07c`); `git ls-files` confirmed zero `.env*` secret files tracked; confirmed `archive/` and duplicate `artifacts/` + `backend/artifacts/` dataset/model files are tracked.
+- **Live Render `ADMIN_ACCESS_KEY` Probe:** `POST https://neuroseize-backend.onrender.com/api/auth/token` returned `missing_secret STATUS: 200 BODY_HAS_TOKEN: True` and `wrong_secret STATUS: 200 BODY_HAS_TOKEN: True` (`FAILED` — requires Render `ADMIN_ACCESS_KEY` env var + latest commit redeploy).
+- **Browser Test (`1440×900` & `390×844`):** `BLOCKED` (`DevToolsActivePort` ENOENT at `C:\Users\suchindra\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`).
+
+---
+
+## 9. Live Remediation Pass Verification (2026-12-03 23:26)
+
+- **Local Code Verified:**
+  - `auth.py` `POST /api/auth/token` enforces `ADMIN_ACCESS_KEY` (`hmac.compare_digest`).
+  - Only JWT issuer in `backend/app/` is `auth.py`.
+  - `pytest -v`: `15 passed in 11.52s`; `npm run lint` / `tsc --noEmit` / `npm run build`: `0` errors.
+- **Live Deployment Verified (`https://neuroseize-backend.onrender.com` & `https://ai-in-healthcare-sepia.vercel.app`):**
+  - `GET /openapi.json` confirmed `706c07c` (`TokenRequest.admin_secret`) is live on Render.
+  - `POST /api/auth/token` (`role: "admin"`, missing or wrong `admin_secret`) → **`HTTP 403`** on both Render and Vercel proxy.
+  - `POST /api/auth/token` (`role: "user"`) → **`HTTP 200`** (`role: "user"`), and `GET /api/admin/dashboard` with that JWT → **`HTTP 403`**.
+- **Blocked:**
+  - Automated browser testing at `1440×900` & `390×844`: `chrome_devtools` (`DevToolsActivePort` ENOENT) and `playwright` (not installed).
+- **Requires Manual Action:**
+  - Set `ADMIN_ACCESS_KEY` in Render Dashboard (`neuroseize-backend` → Environment) for valid admin logins.
+  - Approve Git artifact untracking (`git rm -r --cached`) after configuring S3-compatible object storage (recommended) or Render Persistent Disk.
+  - Run the manual browser checklist on `https://ai-in-healthcare-sepia.vercel.app` at `1440×900` and `390×844`.

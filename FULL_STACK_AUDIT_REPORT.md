@@ -236,3 +236,99 @@ Render Docker Web Service (FastAPI + TensorFlow — backend/)
 2. **Set `ADMIN_ACCESS_KEY` in Render** (`neuroseize-backend` → Environment → add `ADMIN_ACCESS_KEY` with a strong secret) and re-test `POST https://neuroseize-backend.onrender.com/api/auth/token` with `role: "admin"` (expect `HTTP 403` without the key).
 3. **Configure Persistent Storage** (attach a Render Persistent Disk at `/app/artifacts` or wire Neon Object Storage) if users will upload new datasets or train new models in production.
 4. **Enable Chrome Remote Debugging (`chrome://inspect/#remote-debugging`)** or manually test `https://ai-in-healthcare-sepia.vercel.app` across desktop and mobile (`390×844`) viewports.
+
+---
+
+## 22. Four-Action Deployment Follow-Up (2026-12-03)
+
+### Action 1: Git Review (Secrets, Datasets & Model Artifacts)
+- **Completed:** Audited `git status`, `git log -n 3`, `.gitignore`, and `git ls-files`.
+- **Tested:** Verified `.env.local`, `.neon`, `.vercel`, `backend/.env`, `backend/.venv/`, and `frontend/.next/` are ignored and **not** tracked in Git. Identified tracked dataset/model binaries (`archive/Epileptic Seizure Recognition.csv`, duplicate `artifacts/` and `backend/artifacts/` copies including `model.keras`, `best_checkpoint.keras`, `scaler.joblib`, `label_encoder.joblib`).
+- **Requires Manual Action:** Confirm whether to remove duplicate `artifacts/` / `backend/artifacts/` binaries from Git tracking (`git rm -r --cached artifacts backend/artifacts`) once persistent storage is mounted on Render.
+- **Evidence:** `git status` clean (`origin/main` at `706c07c`); `git ls-files` returned zero `.env*` secret files.
+
+### Action 2: `ADMIN_ACCESS_KEY` on Render (`neuroseize-backend`)
+- **Completed:** Confirmed local backend (`auth.py`, `config.py`) enforces `ADMIN_ACCESS_KEY` via `hmac.compare_digest` and frontend has zero exposed secrets.
+- **Tested:** Probed live `https://neuroseize-backend.onrender.com/api/auth/token` with missing and wrong `admin_secret`.
+- **Evidence (Failure on Live Render):** Both `missing_secret` and `wrong_secret` returned `HTTP 200` with `access_token`, proving Render is still running pre-fix code or lacks `ADMIN_ACCESS_KEY`.
+- **Requires Manual Action:**
+  1. In **Render Dashboard → `neuroseize-backend` → Environment**, add `ADMIN_ACCESS_KEY` (32+ char random secret) and click **Save Changes**.
+  2. Trigger **Manual Deploy → Deploy latest commit** (ensure `706c07c` or newer is live).
+  3. Re-verify `POST https://neuroseize-backend.onrender.com/api/auth/token` with `role: "admin"` returns `HTTP 403` without the key and `HTTP 200` with the key.
+
+### Action 3: Persistent Storage for `/app/artifacts`
+- **Completed:** Audited all upload and model artifact paths:
+  - `LOCAL_ARTIFACTS_DIR` (`backend/app/config.py`) → `/app/artifacts` in `render.yaml` & `docker-compose.yml`
+  - Dataset uploads → `{artifacts_path}/datasets/{user_id}/{uuid}_{filename}` (`dataset_service.py`)
+  - Trained models → `{artifacts_path}/models/{model_id}/` (`tasks.py`, `prediction_service.py`)
+  - Temp files → `TEMP_DIR` (`./tmp_uploads`, cleaned up after validation)
+- **Requires Manual Action & Migration Plan:**
+  1. Render Free tier (`plan: free` in `render.yaml`) does **not** support Render Persistent Disks (`disk:` requires `plan: starter` or higher) or S3-backed storage out of the box.
+  2. Upgrade `neuroseize-backend` to `plan: starter` and add a Render Disk (`mountPath: /app/artifacts`, `sizeGB: 1`), OR wire S3-compatible object storage (e.g., Neon Object Storage).
+  3. Seed `/app/artifacts/datasets/epileptic_seizure_recognition.csv` and `/app/artifacts/models/67726c1e-ad0e-49b2-a08c-8abab31106d7/` into the mounted volume on first boot.
+  4. Verify persistence by uploading a CSV, restarting `neuroseize-backend`, and confirming `GET /api/datasets/{id}/samples` and `POST /api/predictions/single` still succeed.
+
+### Action 4: Browser Testing (`1440×900` & `390×844` on `https://ai-in-healthcare-sepia.vercel.app`)
+- **Completed:** Invoked Chrome DevTools browser verification for `1440×900` desktop and `390×844` mobile viewports across all 12 routes.
+- **Tested / Evidence (`BLOCKED`):** `chrome_devtools` failed to attach: `Could not find DevToolsActivePort for chrome at C:\Users\suchindra\AppData\Local\Google\Chrome\User Data\DevToolsActivePort (ENOENT)`.
+- **Requires Manual Action:** Enable Chrome remote debugging (`chrome://inspect/#remote-debugging`) and re-run, or manually test `https://ai-in-healthcare-sepia.vercel.app` in Chrome DevTools at `1440×900` and `390×844`.
+
+---
+
+## 23. Live Deployment Remediation Pass (2026-12-03)
+
+### Task 1: Admin Security (Live Render `706c07c` Verified)
+- **Live Code Confirmed:** `GET https://neuroseize-backend.onrender.com/openapi.json` confirmed `TokenRequest` includes `admin_secret` (commit `706c07c` is live on Render).
+- **No Alternate Admin Token Issuer:** `Select-String` across `backend/app/**/*.py` confirmed `auth.py` (`POST /api/auth/token`) is the only JWT issuer and `security.py` reads `app_role` solely from signed HS256 JWTs.
+- **Live Verification Results (`VERIFIED` for rejection & user RBAC):**
+  - `POST https://neuroseize-backend.onrender.com/api/auth/token` (`role: "admin"`, no `admin_secret`) → **`HTTP 403`**
+  - `POST https://neuroseize-backend.onrender.com/api/auth/token` (`role: "admin"`, wrong `admin_secret`) → **`HTTP 403`**
+  - `POST https://ai-in-healthcare-sepia.vercel.app/api/auth/token` (`role: "admin"`, wrong `admin_secret`) → **`HTTP 403`**
+  - `POST https://neuroseize-backend.onrender.com/api/auth/token` (`role: "user"`) → **`HTTP 200`**, and `GET /api/admin/dashboard` with that user JWT → **`HTTP 403`**.
+- **Remaining Manual Action (for Valid Admin Login):**
+  1. Go to **Render Dashboard → `neuroseize-backend` → Environment → Add Environment Variable**.
+  2. Set `ADMIN_ACCESS_KEY` to a 32+ character random secret and click **Save Changes** (Render will auto-restart with the env var active).
+  3. Test `POST https://neuroseize-backend.onrender.com/api/auth/token` with your `ADMIN_ACCESS_KEY` to confirm `HTTP 200` and `role: "admin"`.
+
+### Task 2: Git Artifact Cleanup Plan (No Files Deleted)
+- **Inventory of Tracked Dataset & Model Files:**
+  - **Original source dataset (KEEP):** `archive/Epileptic Seizure Recognition.csv`
+  - **Duplicate dataset copies (CANDIDATES TO UNTRACK):**
+    - `artifacts/datasets/epileptic_seizure_recognition.csv`
+    - `backend/artifacts/epileptic_seizure_recognition.csv`
+    - `backend/artifacts/datasets/epileptic_seizure_recognition.csv`
+  - **Current active model `v1.0.1` (`67726c1e-ad0e-49b2-a08c-8abab31106d7`):**
+    - Required files: `model.keras`, `scaler.joblib`, `label_encoder.joblib`, `model_config.json`, `training_history.json`, `evaluation_metrics.json` (plus PNG plots).
+    - **Duplicate copy (UNTRACK):** `artifacts/models/67726c1e-ad0e-49b2-a08c-8abab31106d7/` (exact duplicate of `backend/artifacts/models/67726c1e-ad0e-49b2-a08c-8abab31106d7/`).
+    - **Redundant checkpoint (UNTRACK after persistent storage is ready):** `best_checkpoint.keras` (final `restore_best_weights=True` weights are already saved in `model.keras`).
+- **Safe Cleanup Plan (Run ONLY after Persistent Storage is mounted and you approve):**
+  1. Add `artifacts/`, `backend/artifacts/datasets/`, `backend/artifacts/models/`, and `*.keras` / `*.joblib` (for runtime artifacts) to `.gitignore`.
+  2. Untrack duplicates from Git index without deleting local files:
+     `git rm -r --cached artifacts backend/artifacts/epileptic_seizure_recognition.csv`
+  3. Commit and push only after persistent storage holds the seeded dataset and `v1.0.1` model.
+
+### Task 3: Persistent Storage Architecture & Migration Plan
+- **Comparison:**
+  - **Render Persistent Disk (`/app/artifacts`):** Simple POSIX filesystem (`storage_path` works unchanged), low latency for `model.keras` loading, **but** attaches to only *one* web service (cannot be shared simultaneously with a separate `neuroseize-celery-worker` container on Render).
+  - **S3-Compatible Object Storage (e.g., Neon Object Storage / AWS S3 / Cloudflare R2):** Shared across both `neuroseize-backend` (FastAPI) and `neuroseize-celery-worker` (Celery), survives container rebuilds/horizontal scaling, and keeps Git completely free of binaries. **Recommended** for the FastAPI + Celery + Neon architecture.
+- **Paths Requiring Persistence:**
+  - `LOCAL_ARTIFACTS_DIR` (`/app/artifacts`)
+  - Datasets: `{artifacts_path}/datasets/{user_id}/{uuid}_{filename}`
+  - Models: `{artifacts_path}/models/{model_id}/` (`model.keras`, `scaler.joblib`, `label_encoder.joblib`, `model_config.json`, `training_history.json`, `evaluation_metrics.json`, PNG plots)
+- **Migration Plan (Zero Data Loss):**
+  1. Provision S3-compatible bucket (or Render Persistent Disk if staying single-container without Celery worker).
+  2. Upload `archive/Epileptic Seizure Recognition.csv` and `backend/artifacts/models/67726c1e-ad0e-49b2-a08c-8abab31106d7/` (`model.keras`, `scaler.joblib`, `label_encoder.joblib`, `model_config.json`, `training_history.json`, `evaluation_metrics.json`, plots) to the persistent store.
+  3. Update `neon_eeg_datasets.storage_path` and `neon_ml_models.storage_path` (or use `StorageService` key prefix) after verifying checksums.
+  4. Verify upload → restart → `GET /api/datasets/{id}/samples` → `POST /api/predictions/single`.
+
+### Task 4: Browser Testing Status & Manual Checklist
+- **Automation Check:** Neither `chrome_devtools` (`DevToolsActivePort` ENOENT) nor `playwright` (not installed in `backend/.venv` or global PATH) is available in this environment. Status: **`BLOCKED` (Automation Unavailable)**.
+- **Manual Browser Test Checklist (`https://ai-in-healthcare-sepia.vercel.app` at `1440×900` & `390×844`):**
+  1. **Overview (`/`):** Confirm 6 KPI cards (`11,500` EEG samples, `96.61%` accuracy), real EEG waveform, class distribution, and loss curve render with 0 console errors.
+  2. **EEG Analysis (`/eeg-analysis`):** Switch class filters (`1–5`), step Prev/Next windows, drag Brush zoom, click **Run LSTM Classification**, verify toast & result.
+  3. **Datasets (`/datasets`):** Search/filter, click **Validate** & **Preprocess**, test upload modal & delete confirmation modal (cancel without deleting).
+  4. **Training (`/training`):** Verify dataset selector, mode selector, Zod validation, and job history table.
+  5. **Performance (`/performance`):** Verify metrics cards, 2×2 confusion matrix, loss & accuracy curves.
+  6. **Predictions (`/predictions`) & History (`/history`):** Load Class 1 sample, inspect signal preview, run real LSTM prediction, verify new row appears in `/history` TanStack table with sorting/pagination.
+  7. **Admin (`/admin`, `/admin/datasets`, `/admin/models`, `/admin/users`):** Confirm `403` guard as Researcher, then authenticate with `ADMIN_ACCESS_KEY` in `/settings` and verify admin tables load.
+  8. **Mobile (`390×844`):** Confirm zero horizontal scroll (`document.documentElement.scrollWidth <= 390`), hamburger drawer opens/closes cleanly, and tables scroll horizontally inside their containers.
