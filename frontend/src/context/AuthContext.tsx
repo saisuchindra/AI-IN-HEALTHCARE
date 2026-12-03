@@ -15,7 +15,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   error: string | null;
-  signIn: (email: string, role: "user" | "admin") => Promise<void>;
+  signIn: (email: string, role: "user" | "admin", adminSecret?: string) => Promise<void>;
   signOut: () => void;
 }
 
@@ -60,12 +60,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void bootstrapSession();
   }, [bootstrapSession]);
 
-  const signIn = useCallback(async (email: string, role: "user" | "admin") => {
+  const signIn = useCallback(async (email: string, role: "user" | "admin", adminSecret?: string) => {
     setError(null);
     const resp = await api.issueToken({
       email,
       role,
       user_id: role === "admin" ? "admin-researcher" : "system-researcher",
+      admin_secret: adminSecret,
     });
     setStoredToken(resp.access_token);
     setUser(resp.user);

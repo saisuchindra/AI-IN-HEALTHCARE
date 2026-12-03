@@ -112,7 +112,12 @@ export const api = {
   // Health & Auth
   getHealth: () => request<HealthResponse>("/health", { retries: 1 }),
 
-  issueToken: (payload: { email: string; role: "user" | "admin"; user_id?: string }) =>
+  issueToken: (payload: {
+    email: string;
+    role: "user" | "admin";
+    user_id?: string;
+    admin_secret?: string;
+  }) =>
     request<{ success: boolean; access_token: string; user: AuthUser }>("/auth/token", {
       method: "POST",
       body: JSON.stringify(payload),

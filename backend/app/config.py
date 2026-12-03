@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     DATABASE_URL_UNPOOLED: str = ""
     NEON_BRANCH: str = ""
     NEON_BRANCH_ID: str = ""
+    ADMIN_ACCESS_KEY: str = ""
 
     # Celery / Redis
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"

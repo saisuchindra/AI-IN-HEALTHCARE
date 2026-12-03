@@ -99,11 +99,26 @@ export function AppShell({ children }: { children: ReactNode }) {
     setRoleSwitching(true);
     try {
       const nextRole = user.role === "admin" ? "user" : "admin";
-      await signIn(user.email, nextRole);
+      let adminSecret: string | undefined;
+      if (nextRole === "admin") {
+        const entered = window.prompt("Enter Administrator Access Key:");
+        if (!entered) {
+          setRoleSwitching(false);
+          return;
+        }
+        adminSecret = entered;
+      }
+      await signIn(user.email, nextRole, adminSecret);
       toast({
         title: `Switched to ${nextRole === "admin" ? "Administrator" : "Researcher"}`,
         description: `Active JWT session updated to role "${nextRole}".`,
         variant: "info",
+      });
+    } catch (err) {
+      toast({
+        title: "Role Switch Denied",
+        description: err instanceof Error ? err.message : "Invalid administrator access key.",
+        variant: "error",
       });
     } finally {
       setRoleSwitching(false);

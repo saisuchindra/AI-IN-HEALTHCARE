@@ -53,7 +53,37 @@ class TrainingService:
                     ),
                 ).fetchone()
                 conn.commit()
-            return _serialize_row(row)
+            job = _serialize_row(row)
+            try:
+                from app.workers.tasks import run_lstm_training_task
+
+                run_lstm_training_task.delay(
+                    job_id=job["id"],
+                    user_id=user.id,
+                    dataset_storage_path=dataset["storage_path"],
+                    dataset_format=dataset["file_format"],
+                    config_payload=request.model_dump(),
+                )
+            except Exception as exc:
+                with pool.connection() as conn:
+                    row = conn.execute(
+                        """
+                        UPDATE public.neon_training_jobs
+                        SET status = 'failed',
+                            error_message = %s,
+                            logs = %s
+                        WHERE id = %s
+                        RETURNING *
+                        """,
+                        (
+                            f"Celery broker unavailable: {exc}",
+                            Jsonb(["Training job queued.", f"Failed to dispatch to worker: {exc}"]),
+                            job["id"],
+                        ),
+                    ).fetchone()
+                    conn.commit()
+                job = _serialize_row(row)
+            return job
 
         client = get_supabase_user_client(user.access_token)
         job_row = {

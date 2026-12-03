@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupShuffleSplit, train_test_split
+from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold, train_test_split
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 from app.core.exceptions import ValidationError
@@ -58,13 +58,13 @@ def set_global_seed(seed: int) -> None:
 
 def _extract_source_group(sample_id: Any) -> str | None:
     """
-    Extract recording/subject identifier from UCI/Bonn IDs like 'X21.V1.791' -> '791'.
-    Returns None if no structured group identifier is detected.
+    Extract recording/subject identifier from UCI/Bonn IDs like 'X21.V1.791' -> '791'
+    or 'X8.V14' -> 'V14'. Returns None if no structured group identifier is detected.
     """
     if pd.isna(sample_id):
         return None
     text = str(sample_id).strip()
-    match = re.match(r"^X\d+\.V\d+\.(\d+)$", text, flags=re.IGNORECASE)
+    match = re.match(r"^X\d+\.(?:V\d+\.)?([A-Za-z0-9_-]+)$", text, flags=re.IGNORECASE)
     if match:
         return match.group(1)
     return None

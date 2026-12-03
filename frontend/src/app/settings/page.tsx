@@ -20,20 +20,28 @@ export default function SettingsPage() {
   const { user, signIn } = useAuth();
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [email, setEmail] = useState(user?.email || "researcher@neuroseize.ai");
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [adminSecret, setAdminSecret] = useState("");
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "danger"; text: string } | null>(null);
 
   useEffect(() => {
     api.getHealth().then(setHealth).catch(() => setHealth(null));
   }, []);
 
   const handleRoleSwitch = async (role: "user" | "admin") => {
-    await signIn(email, role);
-    setStatusMsg(`Active JWT session updated to role "${role}".`);
+    try {
+      await signIn(email, role, role === "admin" ? adminSecret : undefined);
+      setStatusMsg({ type: "success", text: `Active JWT session updated to role "${role}".` });
+    } catch (err) {
+      setStatusMsg({
+        type: "danger",
+        text: err instanceof Error ? err.message : "Failed to switch role.",
+      });
+    }
   };
 
   return (
     <div className="space-y-6">
-      {statusMsg && <AlertBanner variant="success" message={statusMsg} />}
+      {statusMsg && <AlertBanner variant={statusMsg.type} message={statusMsg.text} />}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
@@ -62,6 +70,18 @@ export default function SettingsPage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">
+                Admin Access Key (required for Admin role)
+              </label>
+              <input
+                type="password"
+                value={adminSecret}
+                onChange={(e) => setAdminSecret(e.target.value)}
+                placeholder="Enter ADMIN_ACCESS_KEY..."
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
               />
             </div>

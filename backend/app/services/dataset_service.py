@@ -68,8 +68,17 @@ class DatasetService:
         dataset_name: str,
         file_path: str,
     ) -> dict[str, Any]:
-        """Validate and register a local CSV/EDF file under workspace archive/artifacts."""
+        """Validate and register a local CSV/EDF file strictly within archive/ or artifacts/."""
         src_path = Path(file_path).resolve()
+        repo_root = Path(__file__).resolve().parents[3]
+        allowed_roots = (
+            (repo_root / "archive").resolve(),
+            self.settings.artifacts_path.resolve(),
+        )
+        if not any(src_path.is_relative_to(root) for root in allowed_roots):
+            raise ValidationError(
+                "Dataset path must reside within the authorized archive or artifacts directory."
+            )
         if not src_path.exists() or not src_path.is_file():
             raise ValidationError("Provided dataset file path does not exist.")
         file_bytes = src_path.read_bytes()

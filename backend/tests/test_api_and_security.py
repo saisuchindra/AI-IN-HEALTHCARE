@@ -261,3 +261,49 @@ def test_admin_authorization(client: TestClient, fake_db: FakeSupabaseDB) -> Non
     dash = client.get("/api/admin/dashboard", headers={"Authorization": f"Bearer {admin_token}"})
     assert dash.status_code == 200
     assert dash.json()["success"] is True
+
+
+def test_admin_token_issuance_requires_valid_secret(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("ADMIN_ACCESS_KEY", "verified-admin-key-123")
+    get_settings.cache_clear()
+
+    # Requesting admin without secret must return 403
+    no_secret = client.post(
+        "/api/auth/token",
+        json={"email": "attacker@example.com", "role": "admin"},
+    )
+    assert no_secret.status_code == 403
+
+    # Requesting admin with wrong secret must return 403
+    wrong_secret = client.post(
+        "/api/auth/token",
+        json={"email": "attacker@example.com", "role": "admin", "admin_secret": "wrong"},
+    )
+    assert wrong_secret.status_code == 403
+
+    # Requesting admin with valid secret succeeds
+    ok = client.post(
+        "/api/auth/token",
+        json={
+            "email": "admin@example.com",
+            "role": "admin",
+            "admin_secret": "verified-admin-key-123",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["user"]["role"] == "admin"
+
+
+def test_register_local_dataset_blocks_path_traversal(client: TestClient) -> None:
+    user_token = make_jwt(USER_A_ID)
+    resp = client.post(
+        "/api/datasets/register",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={"dataset_name": "leak", "file_path": "../../.env.local"},
+    )
+    assert resp.status_code == 422

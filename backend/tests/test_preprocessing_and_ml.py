@@ -29,7 +29,7 @@ def test_real_kaggle_csv_validation_if_present() -> None:
     assert summary.feature_count == 178
     assert summary.target_column == "y"
     assert summary.invalid_numeric_count == 0
-    assert summary.source_groups_detected > 100
+    assert summary.source_groups_detected == 500
 
 
 def test_dataset_validation_rejects_invalid_columns_and_non_numeric(tmp_path: Path) -> None:

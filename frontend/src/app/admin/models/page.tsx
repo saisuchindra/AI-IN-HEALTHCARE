@@ -45,7 +45,12 @@ export default function AdminModelsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <Button onClick={() => void signIn(user?.email || "admin@neuroseize.ai", "admin")}>
+          <Button
+            onClick={() => {
+              const key = window.prompt("Enter Administrator Access Key:");
+              if (key) void signIn(user?.email || "admin@neuroseize.ai", "admin", key);
+            }}
+          >
             <ShieldCheck className="size-4" /> Authenticate as Administrator
           </Button>
         </CardContent>

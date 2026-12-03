@@ -6,8 +6,10 @@ from typing import Any
 import uuid
 
 from celery import Celery
+from psycopg.types.json import Jsonb
 
 from app.config import get_settings
+from app.core.neon_db import get_neon_pool
 from app.core.supabase import get_supabase_admin_client
 from app.ml.train import train_and_evaluate_lstm
 from app.schemas.dataset import DatasetColumnMapping
@@ -47,13 +49,31 @@ def run_lstm_training_task(
     dataset_format: str,
     config_payload: dict[str, Any],
 ) -> dict[str, Any]:
-    """Execute EEG preprocessing, LSTM training, evaluation, and artifact upload."""
-    admin_client = get_supabase_admin_client()
+    """Execute EEG preprocessing, LSTM training, evaluation, and artifact publishing."""
+    use_neon = settings.use_neon_db
     storage = StorageService()
     logs: list[str] = ["Worker picked up training job."]
 
     def _update_job(fields: dict[str, Any]) -> None:
-        admin_client.table("training_jobs").update(fields).eq("id", job_id).execute()
+        if use_neon:
+            pool = get_neon_pool()
+            if pool is None:
+                return
+            set_clauses = []
+            vals: list[Any] = []
+            for k, v in fields.items():
+                set_clauses.append(f"{k} = %s")
+                vals.append(Jsonb(v) if k == "logs" else v)
+            vals.append(job_id)
+            with pool.connection() as conn:
+                conn.execute(
+                    f"UPDATE public.neon_training_jobs SET {', '.join(set_clauses)} WHERE id = %s",
+                    tuple(vals),
+                )
+                conn.commit()
+        else:
+            admin_client = get_supabase_admin_client()
+            admin_client.table("training_jobs").update(fields).eq("id", job_id).execute()
 
     try:
         _update_job(
@@ -65,8 +85,15 @@ def run_lstm_training_task(
             }
         )
 
-        raw_bytes = storage.download_bytes(dataset_storage_path)
-        logs.append("Downloaded dataset from Supabase Storage.")
+        if use_neon:
+            local_ds = Path(dataset_storage_path)
+            if not local_ds.exists():
+                fname = Path(dataset_storage_path.replace("\\", "/")).name
+                local_ds = settings.artifacts_path / "datasets" / fname
+            raw_bytes = local_ds.read_bytes()
+        else:
+            raw_bytes = storage.download_bytes(dataset_storage_path)
+        logs.append("Loaded dataset for training.")
         _update_job({"progress": 15.0, "logs": logs})
 
         mapping_data = config_payload.get("column_mapping")
@@ -92,7 +119,7 @@ def run_lstm_training_task(
         _update_job({"progress": 25.0, "logs": logs})
 
         model_id = str(uuid.uuid4())
-        artifact_dir: Path = settings.artifacts_path / model_id
+        artifact_dir: Path = settings.artifacts_path / ("models" if use_neon else "") / model_id
 
         def on_epoch(epoch: int, total_epochs: int, epoch_logs: dict[str, float]) -> None:
             pct = 25.0 + (epoch / max(total_epochs, 1)) * 60.0
@@ -120,45 +147,82 @@ def run_lstm_training_task(
             on_epoch=on_epoch,
         )
 
-        # Upload model artifacts & plots to Supabase Storage
-        storage_prefix = f"{user_id}/models/{model_id}"
-        for artifact_file in artifact_dir.iterdir():
-            if artifact_file.is_file():
-                ctype = "image/png" if artifact_file.suffix == ".png" else "application/octet-stream"
-                storage.upload_file(
-                    f"{storage_prefix}/{artifact_file.name}",
-                    artifact_file,
-                    content_type=ctype,
+        if use_neon:
+            pool = get_neon_pool()
+            assert pool is not None
+            with pool.connection() as conn:
+                cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM public.neon_ml_models WHERE user_id = %s",
+                    (user_id,),
+                ).fetchone()["cnt"]
+                model_version = f"1.0.{cnt + 1}"
+                conn.execute(
+                    "UPDATE public.neon_ml_models SET is_active = false WHERE user_id = %s",
+                    (user_id,),
                 )
-        logs.append("Uploaded trained model artifacts and evaluation plots to Supabase Storage.")
+                conn.execute(
+                    """
+                    INSERT INTO public.neon_ml_models (
+                        id, user_id, dataset_id, model_name, model_version, storage_path,
+                        model_type, classification_mode, evaluation_metrics, model_architecture,
+                        training_samples, validation_samples, test_samples, is_active
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, 'lstm', %s, %s, %s, %s, %s, %s, true)
+                    """,
+                    (
+                        model_id,
+                        user_id,
+                        config_payload.get("dataset_id"),
+                        config_payload.get("model_name", "eeg-lstm-classifier"),
+                        model_version,
+                        str(artifact_dir),
+                        preprocessed.classification_mode,
+                        Jsonb(result["evaluation_metrics"]),
+                        Jsonb(result["config"]["config"]),
+                        int(len(preprocessed.X_train)),
+                        int(len(preprocessed.X_val)),
+                        int(len(preprocessed.X_test)),
+                    ),
+                )
+                conn.commit()
+        else:
+            admin_client = get_supabase_admin_client()
+            storage_prefix = f"{user_id}/models/{model_id}"
+            for artifact_file in artifact_dir.iterdir():
+                if artifact_file.is_file():
+                    ctype = "image/png" if artifact_file.suffix == ".png" else "application/octet-stream"
+                    storage.upload_file(
+                        f"{storage_prefix}/{artifact_file.name}",
+                        artifact_file,
+                        content_type=ctype,
+                    )
+            logs.append("Uploaded trained model artifacts and evaluation plots to Supabase Storage.")
 
-        # Determine next version number for this user
-        existing_models = (
-            admin_client.table("ml_models")
-            .select("id")
-            .eq("user_id", user_id)
-            .execute()
-        )
-        version_num = len(existing_models.data or []) + 1
-        model_version = f"1.0.{version_num}"
+            existing_models = (
+                admin_client.table("ml_models")
+                .select("id")
+                .eq("user_id", user_id)
+                .execute()
+            )
+            version_num = len(existing_models.data or []) + 1
+            model_version = f"1.0.{version_num}"
 
-        # Deactivate prior active models for this user
-        admin_client.table("ml_models").update({"is_active": False}).eq("user_id", user_id).execute()
+            admin_client.table("ml_models").update({"is_active": False}).eq("user_id", user_id).execute()
 
-        admin_client.table("ml_models").insert(
-            {
-                "id": model_id,
-                "user_id": user_id,
-                "training_job_id": job_id,
-                "model_name": config_payload.get("model_name", "eeg-lstm-classifier"),
-                "model_version": model_version,
-                "storage_path": storage_prefix,
-                "model_type": "lstm",
-                "classification_mode": preprocessed.classification_mode,
-                "evaluation_metrics": result["evaluation_metrics"],
-                "is_active": True,
-            }
-        ).execute()
+            admin_client.table("ml_models").insert(
+                {
+                    "id": model_id,
+                    "user_id": user_id,
+                    "training_job_id": job_id,
+                    "model_name": config_payload.get("model_name", "eeg-lstm-classifier"),
+                    "model_version": model_version,
+                    "storage_path": storage_prefix,
+                    "model_type": "lstm",
+                    "classification_mode": preprocessed.classification_mode,
+                    "evaluation_metrics": result["evaluation_metrics"],
+                    "is_active": True,
+                }
+            ).execute()
 
         logs.append(f"Registered model {model_id} (v{model_version}) as active.")
         _update_job(
